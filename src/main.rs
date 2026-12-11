@@ -32,7 +32,7 @@ TABS       popups and target=_blank pages are followed automatically (! new tab 
 SEE        snap [-i] [--grep TEXT] [--in TARGET] [--viewport] [--full] [--urls] [--ids] [--all]
              -i interactive only · --grep filter lines · --in scope to element
              long runs of similar elements (map markers, rows) fold to 5 + "… N more button"; --in/--grep/--all list them
-           text [TARGET] · html [TARGET] · screenshot [PATH] [--full] [--el TARGET]
+           text [TARGET] · html [TARGET] (-o FILE saves it all) · screenshot [PATH] [--full] [--el TARGET]
 ACT        click T [--double|--right] [--ctrl|--shift|--alt|--meta|--mod] · click --at X,Y (viewport point: maps, canvas) · tap T|X,Y (touch)
            fill T TEXT · type [T] TEXT · press KEY... (Enter, Tab, Control+a, Mod+Enter)
            select T OPTION... · check T · uncheck T · hover T · focus T · upload T FILE...
@@ -41,7 +41,7 @@ WAIT       wait MS | wait T | wait text TEXT | wait gone T | wait url PART | wai
 ASSERT     expect text|no-text TEXT · expect url|title PART · expect visible|hidden T
            expect value T VALUE · expect checked|unchecked|mixed T · expect count T N · expect no-errors
            (assertions retry until --timeout, default 5000ms; exit code 1 on failure)
-DEBUG      console [--errors] [--all] · net [--failed] [--api] [--grep X] · net --body PATTERN [--full] · net --request PATTERN [--all] (what a request sent) · errors [--clear] · eval JS · eval --file F.js · eval - (stdin) · cookies [clear]
+DEBUG      console [--errors] [--all] · net [--failed] [--api] [--grep X] · net --body PATTERN [--full] · net --request PATTERN [--all] (what a request sent) · errors [--clear] · eval JS · eval --file F.js · eval - (stdin) · eval -o FILE … (saves the result) · fetch URL [-o FILE] (the server's response, with this session's cookies) · cookies [clear]
 SETUP      viewport W H [--mobile] | viewport mobile|tablet|desktop (mobile: touch + mobile user agent) · block images|fonts|media|css|lite|off
            theme dark|light [reduced-motion] | theme off   (prefers-color-scheme for CSS and matchMedia)
            dialog accept [TEXT]|dismiss (TEXT is typed into prompt())
@@ -294,22 +294,53 @@ fn main() {
             }
             std::process::exit(0);
         }
-        "eval" | "js" if matches!(argv.get(1).map(|s| s.as_str()), Some("-" | "--file" | "-f")) => {
-            let code = if argv[1] == "-" {
-                let mut s = String::new();
-                std::io::stdin().read_to_string(&mut s).ok();
-                s
-            } else {
-                let Some(f) = argv.get(2) else {
-                    eprintln!("FAIL eval --file needs a path");
-                    std::process::exit(2);
-                };
-                std::fs::read_to_string(f).unwrap_or_else(|e| {
-                    eprintln!("FAIL cannot read {f}: {e}");
-                    std::process::exit(2);
-                })
-            };
-            req.cmd = vec![cmd.to_string(), code];
+        "eval" | "js"
+            if matches!(
+                argv.get(1).map(|s| s.as_str()),
+                Some("-" | "--file" | "-f" | "-o" | "--out")
+            ) =>
+        {
+            // leading options: -o FILE (write the result there), --file F / - (the script)
+            let mut out = None;
+            let mut code = None;
+            let mut i = 1;
+            while i < argv.len() && code.is_none() {
+                match argv[i].as_str() {
+                    "-o" | "--out" => {
+                        let Some(f) = argv.get(i + 1) else {
+                            eprintln!("FAIL eval -o needs a file");
+                            std::process::exit(2);
+                        };
+                        out = Some(f.clone());
+                        i += 2;
+                        continue;
+                    }
+                    "-" => {
+                        let mut s = String::new();
+                        std::io::stdin().read_to_string(&mut s).ok();
+                        code = Some(s);
+                    }
+                    "--file" | "-f" => {
+                        let Some(f) = argv.get(i + 1) else {
+                            eprintln!("FAIL eval --file needs a path");
+                            std::process::exit(2);
+                        };
+                        code = Some(std::fs::read_to_string(f).unwrap_or_else(|e| {
+                            eprintln!("FAIL cannot read {f}: {e}");
+                            std::process::exit(2);
+                        }));
+                        i += 1;
+                    }
+                    _ => break,
+                }
+                i += 1;
+            }
+            let code = code.unwrap_or_else(|| argv[i..].join(" "));
+            req.cmd = vec![cmd.to_string()];
+            if let Some(o) = out {
+                req.cmd.extend(["-o".to_string(), o]);
+            }
+            req.cmd.push(code);
         }
         "run" => {
             // run FILE... [--parallel N | -j N]
@@ -368,6 +399,9 @@ fn main() {
     };
     if !resp.out.is_empty() {
         println!("{}", resp.out);
+    }
+    if !resp.note.is_empty() {
+        eprintln!("{}", resp.note);
     }
     if resp.code == 99 {
         // wait for the old daemon to release its lock so the next command starts fresh
@@ -546,8 +580,8 @@ fn run_in_process(req: &Req, why: Option<String>) -> Resp {
             Some("run" | "stop" | "quit" | "status" | "sessions" | "close")
         );
         if one_shot {
-            resp.out.push_str(&format!(
-                "\n! no daemon (it can't run here: {why}), so this command ran in its own browser and nothing carries over to the next one. Run a whole flow in one call, `wowsir run - <<'EOF'` … `EOF`: it prints each step's output (snap -i, text, what changed), and refs from a snap work until the run ends (set WOWSIR_NO_DAEMON=1 to skip the socket attempt)"
+            resp.note.push_str(&format!(
+                "! no daemon (it can't run here: {why}), so this command ran in its own browser and nothing carries over to the next one. Run a whole flow in one call, `wowsir run - <<'EOF'` … `EOF`: it prints each step's output (snap -i, text, what changed), and refs from a snap work until the run ends (set WOWSIR_NO_DAEMON=1 to skip the socket attempt)"
             ));
         }
     }

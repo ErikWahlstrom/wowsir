@@ -118,8 +118,11 @@ WOWSIR_NO_DAEMON=1 "$K" status | grep -q "no daemon running" || fail "no-daemon 
 # an unwritable daemon directory stands in for the sandbox (chmod has no effect on Windows; root ignores it)
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) if [ "$(id -u)" != 0 ]; then
   mkdir -p "$WOWSIR_HOME/ro" && chmod 500 "$WOWSIR_HOME/ro"
-  out=$(WOWSIR_HOME="$WOWSIR_HOME/ro/x" "$K" open localhost:$PORT/panel.html) || fail "fallback without a daemon: $out"
+  out=$(WOWSIR_HOME="$WOWSIR_HOME/ro/x" "$K" open localhost:$PORT/panel.html 2>&1) || fail "fallback without a daemon: $out"
   echo "$out" | grep -q "^! no daemon (it can't run here" || fail "no fallback note: $out"
+  # the note goes to stderr: stdout is only the result, so a script can parse it
+  out=$(WOWSIR_HOME="$WOWSIR_HOME/ro/x" "$K" eval '({n: 1 + 1})' 2>/dev/null) || fail "fallback eval: $out"
+  [ "$out" = '{"n":2}' ] || fail "eval printed more than its result without a daemon: $out"
   chmod 700 "$WOWSIR_HOME/ro"
 fi;; esac
 echo "✓ commands run without a daemon when it can't start"
@@ -189,3 +192,22 @@ fi
 echo "$out" | grep -q "login incomplete" || fail "an unfinished login should say 'login incomplete': $out"
 [ ! -e "$WOWSIR_AUTH_DIR/127.0.0.1.json" ] || fail "an incomplete login was saved"
 echo "✓ login waits for the whole sign-in, checks it, and saves nothing when it is incomplete"
+
+# saving pages: -o FILE on eval/text/html, and fetch (the server's response with the session's cookies)
+"$K" -s dl -q open "http://sub.app.localhost:$PORT/set-parent-cookie" >/dev/null
+"$K" -s dl eval -o "$WOWSIR_HOME/dl/e.json" 'JSON.stringify({t: document.title})' | grep -q "^wrote 9 bytes" || fail "eval -o"
+[ "$(cat "$WOWSIR_HOME/dl/e.json")" = '{"t":"t"}' ] || fail "eval -o wrote: $(cat "$WOWSIR_HOME/dl/e.json")"
+echo 'document.querySelector("p").textContent' > "$WOWSIR_HOME/get.js"
+"$K" -s dl -q eval -o "$WOWSIR_HOME/dl/f.txt" --file "$WOWSIR_HOME/get.js" >/dev/null || fail "eval -o --file"
+[ "$(cat "$WOWSIR_HOME/dl/f.txt")" = 'signed in' ] || fail "eval -o --file wrote: $(cat "$WOWSIR_HOME/dl/f.txt")"
+"$K" -s dl text -o "$WOWSIR_HOME/dl/t.txt" >/dev/null && grep -q "signed in" "$WOWSIR_HOME/dl/t.txt" || fail "text -o"
+"$K" -s dl html -o "$WOWSIR_HOME/dl/h.html" >/dev/null && grep -q "<p>signed in</p>" "$WOWSIR_HOME/dl/h.html" || fail "html -o"
+out=$("$K" -s dl fetch "http://other.app.localhost:$PORT/whoami") || fail "fetch: $out"
+echo "$out" | grep -q 'cookie: sid=abc123' || fail "fetch did not send the session's cookies to another origin: $out"
+# relative to the page (no leading /: Git Bash on Windows rewrites /x into a file path)
+"$K" -s dl fetch whoami -o "$WOWSIR_HOME/dl/w.html" | grep -q "^wrote" || fail "fetch -o"
+grep -q 'cookie: sid=abc123' "$WOWSIR_HOME/dl/w.html" || fail "fetch -o (relative URL) wrote: $(cat "$WOWSIR_HOME/dl/w.html")"
+if out=$("$K" -s dl fetch no-such-page 2>&1); then fail "fetch of a 404 succeeded: $out"; fi
+echo "$out" | grep -q "HTTP 404" || fail "fetch 404 message: $out"
+"$K" -s dl -q close >/dev/null
+echo "✓ eval/text/html -o FILE and fetch save pages with the session's cookies"
