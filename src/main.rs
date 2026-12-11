@@ -194,7 +194,10 @@ fn main() {
                     .enable_all()
                     .build()
                     .unwrap();
-                rt.block_on(login::run(&url, &out, Duration::from_secs(1800)))
+                let wait = req
+                    .timeout
+                    .map_or(Duration::from_secs(1800), Duration::from_millis);
+                rt.block_on(login::run(&url, &out, wait))
                     .map(|n| format!("saved {n} cookies → {}", out.display()))
             };
             match result {

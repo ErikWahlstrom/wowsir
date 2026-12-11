@@ -32,7 +32,37 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         # what the server received: the page shows the Cookie header
         if self.path.startswith("/whoami"):
             return self.reply("cookie: " + (self.headers.get("Cookie") or "(none)"))
+        # a sign-in with a second step (ASP.NET Identity style), on the site's own host:
+        # /B/app → /B/account/login → /B/account/verifycode (the code page doesn't look like
+        # a sign-in URL) → /B/app. B=mfa finishes the code step by itself after 2.5 s;
+        # B=mfa-stuck never does (a sign-in left halfway).
+        for b in ("mfa", "mfa-stuck"):
+            p = f"/{b}/"
+            if not self.path.startswith(p):
+                continue
+            rest = self.path[len(p):]
+            if rest.startswith("app"):
+                if f"{b}_auth=ok" in (self.headers.get("Cookie") or ""):
+                    return self.reply("secret docs")
+                return self.redirect(f"{p}account/login?ReturnUrl=%2Fapp")
+            if rest.startswith("account/login/submit"):
+                return self.redirect(f"{p}account/verifycode", "Identity.TwoFactorUserId=u1; Path=/; HttpOnly")
+            if rest.startswith("account/login"):
+                return self.reply(f"<input type=password><script>setTimeout(() => location = '{p}account/login/submit', 1500)</script>")
+            if rest.startswith("account/verifycode/ok"):
+                return self.redirect(f"{p}app", f"{b}_auth=ok; Path=/; HttpOnly")
+            if rest.startswith("account/verifycode"):
+                go = f"<script>setTimeout(() => location = '{p}account/verifycode/ok', 2500)</script>" if b == "mfa" else ""
+                return self.reply(f"Enter the code <input autocomplete=one-time-code>{go}")
         return super().do_GET()
+
+    def redirect(self, to, cookie=None):
+        self.send_response(302)
+        self.send_header("Location", to)
+        self.send_header("Content-Length", "0")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
 
     def reply(self, text, cookie=None):
         body = f"<!doctype html><title>t</title><p>{text}</p>".encode()

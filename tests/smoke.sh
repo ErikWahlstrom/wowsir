@@ -173,3 +173,19 @@ echo "$out" | grep -q 'cookie: sid=abc123' || fail "parent-domain cookie not sen
 "$K" -s pload -q close >/dev/null
 rm -f "$WOWSIR_AUTH_DIR/sub.app.localhost.json"
 echo "✓ saved parent-domain cookies are restored and sent (http, non-default port)"
+
+# wowsir login must not say it worked halfway through a sign-in. Here the code step is on the
+# site's own host at a URL that doesn't look like a sign-in page (regression: the window
+# closed there, saved the half-done cookies and exited 0). WOWSIR_LOGIN_HEADLESS: no window in CI.
+out=$(WOWSIR_LOGIN_HEADLESS=1 "$K" --timeout 30000 login "http://localhost:$PORT/mfa/app" 2>&1) || fail "login through a code step: $out"
+out=$("$K" -s mfa open "http://localhost:$PORT/mfa/app")
+echo "$out" | grep -q 'secret docs' || fail "login saved before the code step finished: $out"
+"$K" -s mfa -q close >/dev/null
+"$K" logout localhost >/dev/null || fail "logout localhost"
+[ ! -e "$WOWSIR_AUTH_DIR/localhost.json" ] || fail "logout left the saved login"
+if out=$(WOWSIR_LOGIN_HEADLESS=1 "$K" --timeout 8000 login "http://127.0.0.1:$PORT/mfa-stuck/app" 2>&1); then
+  fail "login reported success for a sign-in left at the code step: $out"
+fi
+echo "$out" | grep -q "login incomplete" || fail "an unfinished login should say 'login incomplete': $out"
+[ ! -e "$WOWSIR_AUTH_DIR/127.0.0.1.json" ] || fail "an incomplete login was saved"
+echo "✓ login waits for the whole sign-in, checks it, and saves nothing when it is incomplete"
