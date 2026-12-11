@@ -204,9 +204,10 @@ echo 'document.querySelector("p").textContent' > "$WOWSIR_HOME/get.js"
 "$K" -s dl html -o "$WOWSIR_HOME/dl/h.html" >/dev/null && grep -q "<p>signed in</p>" "$WOWSIR_HOME/dl/h.html" || fail "html -o"
 out=$("$K" -s dl fetch "http://other.app.localhost:$PORT/whoami") || fail "fetch: $out"
 echo "$out" | grep -q 'cookie: sid=abc123' || fail "fetch did not send the session's cookies to another origin: $out"
-"$K" -s dl fetch /whoami -o "$WOWSIR_HOME/dl/w.html" | grep -q "^wrote" || fail "fetch -o"
+# relative to the page (no leading /: Git Bash on Windows rewrites /x into a file path)
+"$K" -s dl fetch whoami -o "$WOWSIR_HOME/dl/w.html" | grep -q "^wrote" || fail "fetch -o"
 grep -q 'cookie: sid=abc123' "$WOWSIR_HOME/dl/w.html" || fail "fetch -o (relative URL) wrote: $(cat "$WOWSIR_HOME/dl/w.html")"
-if out=$("$K" -s dl fetch /no-such-page 2>&1); then fail "fetch of a 404 succeeded: $out"; fi
+if out=$("$K" -s dl fetch no-such-page 2>&1); then fail "fetch of a 404 succeeded: $out"; fi
 echo "$out" | grep -q "HTTP 404" || fail "fetch 404 message: $out"
 "$K" -s dl -q close >/dev/null
 echo "✓ eval/text/html -o FILE and fetch save pages with the session's cookies"
