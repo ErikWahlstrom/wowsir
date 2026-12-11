@@ -728,6 +728,8 @@ pub struct Session {
     pub click_mods: i64,
     /// saved-login expiry warnings, shown once the agent is on that site: (site, message)
     pub expiry_notes: Vec<(String, String)>,
+    /// lives in the daemon's visible browser (--headed), not the hidden one
+    pub headed: bool,
     /// other open pages (popups, target=_blank); the active one lives in target/sid/st
     pub tabs: Vec<Tab>,
     /// creation order of all pages, for stable `tab N` numbering
@@ -837,6 +839,7 @@ impl Session {
             watches: vec![],
             moves: vec![],
             expiry_notes: vec![],
+            headed: false,
             tab_order: vec![target.clone()],
             tabs: vec![],
             tab_events: Arc::new(Mutex::new(vec![])),
