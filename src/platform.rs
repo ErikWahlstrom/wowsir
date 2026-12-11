@@ -307,3 +307,114 @@ pub fn spawn_with_cdp_pipe(
         Ok((child, Box::new(rx), Box::new(tx)))
     }
 }
+
+/// Encrypt saved logins for the current Windows user (DPAPI): another account on a shared PC,
+/// or a copy of the file, can't read them. None where there is no such store (macOS, Linux:
+/// the file is only readable by its owner there).
+pub fn protect(data: &[u8]) -> Option<io::Result<Vec<u8>>> {
+    #[cfg(windows)]
+    {
+        Some(dpapi::run(data, true))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = data;
+        None
+    }
+}
+
+/// Decrypt what `protect` wrote (only works for the same Windows user).
+pub fn unprotect(data: &[u8]) -> io::Result<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        dpapi::run(data, false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = data;
+        Err(io::Error::other(
+            "this saved login is encrypted for a Windows user and can't be read here",
+        ))
+    }
+}
+
+#[cfg(windows)]
+mod dpapi {
+    use std::ffi::c_void;
+    use std::io;
+
+    #[repr(C)]
+    struct Blob {
+        len: u32,
+        data: *mut u8,
+    }
+    const UI_FORBIDDEN: u32 = 0x1;
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            input: *const Blob,
+            descr: *const u16,
+            entropy: *const Blob,
+            reserved: *mut c_void,
+            prompt: *mut c_void,
+            flags: u32,
+            output: *mut Blob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            input: *const Blob,
+            descr: *mut *mut u16,
+            entropy: *const Blob,
+            reserved: *mut c_void,
+            prompt: *mut c_void,
+            flags: u32,
+            output: *mut Blob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(mem: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn run(data: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
+        let input = Blob {
+            len: data.len() as u32,
+            data: data.as_ptr() as *mut u8,
+        };
+        let mut out = Blob {
+            len: 0,
+            data: std::ptr::null_mut(),
+        };
+        // SAFETY: input points at `data` for the call; on success Windows allocates
+        // `out.data` (LocalAlloc), which is copied and then freed with LocalFree.
+        let ok = unsafe {
+            if encrypt {
+                CryptProtectData(
+                    &input,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    UI_FORBIDDEN,
+                    &mut out,
+                )
+            } else {
+                CryptUnprotectData(
+                    &input,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    UI_FORBIDDEN,
+                    &mut out,
+                )
+            }
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let v = unsafe { std::slice::from_raw_parts(out.data, out.len as usize).to_vec() };
+        unsafe { LocalFree(out.data as *mut c_void) };
+        Ok(v)
+    }
+}

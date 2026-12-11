@@ -180,10 +180,11 @@ The MCP surface is kept small on purpose, because tool definitions cost context 
 wowsir login https://app.example.com/some/protected/page   # a window opens; a human signs in; it closes by itself
 wowsir login --from http://127.0.0.1:9222 example.com      # or copy one site's cookies from a debug Chrome
 wowsir logout example.com                                  # forget it, and wipe it from running sessions
+wowsir login https://app.example.com/ --keep 8h            # a login that deletes itself after 8 hours (shared PCs)
 ```
 
 - **A login is checked before it is saved.** Once the window is back on the site, wowsir opens the URL in a separate hidden browser with only the new cookies. If that still ends on a sign-in, password or code page (a two-step sign-in left halfway), the window stays open. If the window is closed or the wait runs out (`--timeout MS`, default 30 min) first, `login` prints `login incomplete`, saves nothing and exits 1.
-- **Saved logins load automatically.** They live in `~/.wowsir/auth/`, readable only by you, and load into every session (`--no-auth` gives a clean one). They include cookies plus localStorage/sessionStorage, which is where MSAL/Entra keeps its tokens.
+- **Saved logins load automatically.** They live in `~/.wowsir/auth/`, readable only by you (on Windows also encrypted for your Windows user, so another account or a copied file can't use them), and load into every session (`--no-auth` gives a clean one). They include cookies plus localStorage/sessionStorage, which is where MSAL/Entra keeps its tokens.
 - **Refreshed cookies are saved back,** so a login lasts as long as the server allows.
 - **wowsir tells the agent when it's signed out.** It warns on a redirect to a sign-in page, a `401` from the site's own API, or an expired saved login, and names the `wowsir login` command to run.
 

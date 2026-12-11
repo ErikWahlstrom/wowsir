@@ -74,6 +74,7 @@ const VALUE_FLAGS: &[&str] = &[
     "request",
     "request-body",
     "sent",
+    "keep",
 ];
 
 /// Split a wowsir command line like a shell, with two exceptions:
@@ -939,9 +940,7 @@ impl Session {
 
     /// Load a storageState file (cookies + localStorage) into this session.
     pub async fn load_state(&mut self, p: &Path) -> Result<(usize, usize)> {
-        let st: Value = serde_json::from_str(
-            &std::fs::read_to_string(p).map_err(|e| anyhow!("{}: {e}", p.display()))?,
-        )?;
+        let st = crate::login::read_state(p)?;
         let cookies: Vec<Value> = st["cookies"]
             .as_array()
             .map(|a| a.iter().map(crate::login::clean_cookie).collect())
@@ -1023,10 +1022,7 @@ impl Session {
             if p.extension().is_none_or(|x| x != "json") {
                 continue;
             }
-            let Ok(mut st) = std::fs::read_to_string(&p)
-                .map_err(anyhow::Error::from)
-                .and_then(|t| Ok(serde_json::from_str::<Value>(&t)?))
-            else {
+            let Ok(mut st) = crate::login::read_state(&p) else {
                 continue;
             };
             let Some(saved) = st["cookies"].as_array_mut() else {
@@ -1047,10 +1043,7 @@ impl Session {
                 }
             }
             if changed {
-                let _ = crate::login::write_private(
-                    &p,
-                    &serde_json::to_string_pretty(&st).unwrap_or_default(),
-                );
+                let _ = crate::login::write_login(&p, &st);
             }
         }
     }
@@ -1061,6 +1054,13 @@ impl Session {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0);
+        for name in crate::login::purge_kept() {
+            self.expiry_notes.retain(|(n, _)| *n != name);
+            self.expiry_notes.push((
+                name.clone(),
+                format!("saved login '{name}' reached its `login --keep` time and was deleted: ask the user to sign in again if needed"),
+            ));
+        }
         for (name, exp, login_url) in crate::login::saved_logins() {
             let Some(exp) = exp else { continue };
             let how = login_url

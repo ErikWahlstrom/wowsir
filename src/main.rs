@@ -45,7 +45,8 @@ DEBUG      console [--errors] [--all] · net [--failed] [--api] [--grep X] · ne
 SETUP      viewport W H [--mobile] | viewport mobile|tablet|desktop (mobile: touch + mobile user agent) · block images|fonts|media|css|lite|off
            theme dark|light [reduced-motion] | theme off   (prefers-color-scheme for CSS and matchMedia)
            dialog accept [TEXT]|dismiss (TEXT is typed into prompt())
-AUTH       login URL               opens a visible window; a human signs in; cookies saved to ~/.wowsir/auth/
+AUTH       login URL [--keep 8h]   opens a visible window; a human signs in; saved to ~/.wowsir/auth/ (encrypted on Windows;
+                                   --keep: deleted after that time)
            login --from http://127.0.0.1:9222 DOMAIN   copy one site's cookies from a running debug Chrome
            Saved logins load into every new session automatically (--no-auth for a clean one).
            logout SITE             delete a saved login and wipe that site's cookies/storage from running sessions
@@ -198,8 +199,35 @@ fn main() {
                 let wait = req
                     .timeout
                     .map_or(Duration::from_secs(1800), Duration::from_millis);
-                rt.block_on(login::run(&url, &out, wait))
-                    .map(|n| format!("saved {n} cookies → {}", out.display()))
+                let keep = match a
+                    .flags
+                    .get("keep")
+                    .map(|k| login::parse_keep(k))
+                    .transpose()
+                {
+                    Ok(k) => k,
+                    Err(e) => {
+                        eprintln!("FAIL {e}");
+                        std::process::exit(2);
+                    }
+                };
+                let in_auth_dir = out.parent() == Some(login::auth_dir().as_path());
+                let site = login::host_of(&url);
+                rt.block_on(login::run(&url, &out, wait, keep)).map(|n| {
+                    format!(
+                        "saved {n} cookies → {}{}\n`wowsir logout {site}` deletes it{}",
+                        out.display(),
+                        if cfg!(windows) && in_auth_dir {
+                            " (encrypted for this Windows user)"
+                        } else {
+                            ""
+                        },
+                        match a.flags.get("keep") {
+                            Some(k) => format!("; it deletes itself after {k}"),
+                            None => "; `login --keep 8h` makes a login delete itself".into(),
+                        }
+                    )
+                })
             };
             match result {
                 Ok(msg) => {
