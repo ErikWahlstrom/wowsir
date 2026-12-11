@@ -31,7 +31,7 @@ Then saves, deletes, form posts, WebSocket messages and GETs whose path says `lo
 
 Saved logins (`~/.wowsir/auth/*.json`) load into every new session automatically. If an action prints `! redirected to a login page`, don't try to log in yourself. Ask the user to run `! wowsir login <site-url>`: a window opens, they sign in, and the cookies are saved and pushed into running sessions. If they have a debug Chrome open, `wowsir login --from http://127.0.0.1:9222 <domain>` copies the cookies from it. Use `--no-auth` for a logged-out session. To test the logged-out experience, or to force a fresh sign-in, run `wowsir logout <site>`: it deletes the saved login and wipes that site's cookies and storage from running sessions.
 
-When a sign-in is needed, run `wowsir login <protected-page-url>` with run_in_background yourself. A window opens on the user's screen, they sign in (BankID, Entra, ...), and it closes by itself and saves the login. Tell the user it's waiting for them.
+When a sign-in is needed, run `wowsir login <protected-page-url>` with run_in_background yourself. A window opens on the user's screen, they sign in (BankID, Entra, ...), and it closes by itself once the page opens signed in (wowsir checks with the saved cookies first, so a two-step sign-in left halfway keeps the window open). Tell the user it's waiting for them. Exit 0 means the login works; `login incomplete` (exit 1) means nothing was saved: ask the user to run it again and finish every step.
 
 ## Core loop
 
