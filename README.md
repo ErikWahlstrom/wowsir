@@ -118,7 +118,7 @@ wowsir help
 | Mock | `mock /api/items 500` · `mock /api/items --json '{"items":[]}'` · `mock POST /api/x 200` (one method only) · `mock /api/x abort` · `mock /api/x --delay 3000` · `mock off` |
 | Read-only | `readonly on\|strict\|off` · `readonly allow PATTERN` · `readonly` (status) — see [Read-only mode](#read-only-mode) |
 | Tabs | `tabs` `tab N` `tab new [URL]` `tab close [N]` (popups and `target=_blank` pages are followed automatically) |
-| See | `snap [-i] [--grep X] [--in T] [--viewport] [--full] [--urls] [--ids] [--all]` `text [T]` `html [T]` `screenshot [PATH] [--full] [--el T]` |
+| See | `snap [-i] [--grep X] [--in T] [--viewport] [--full] [--urls] [--ids] [--all]` `text [T]` `html [T]` `fetch URL` (each with `-o FILE`) `screenshot [PATH] [--full] [--el T]` |
 | Act | `click T [--ctrl\|--shift\|--mod]` `click --at X,Y` `tap T\|X,Y` `fill T TEXT` `type [T] TEXT` `press KEY…` `select T OPT…` `check T` `uncheck T` `hover T` `focus T` `upload T FILE…` `scroll [down\|up\|top\|bottom\|T]` `scroll T down\|up\|PX` (inside a scrollable element) |
 | Wait | `wait MS` `wait T` `wait text X` `wait gone T` `wait url X` `wait idle` |
 | Assert | `expect text\|no-text X` `expect url\|title X` `expect visible\|hidden T` `expect value T V` `expect checked\|unchecked\|mixed T` `expect count T N` `expect no-errors` |

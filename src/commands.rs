@@ -496,17 +496,20 @@ impl Session {
         };
         // eval takes its script verbatim: no flag parsing (code may start with `-`)
         let args = if cmd == "eval" || cmd == "js" {
-            let code: Vec<String> = raw[1..]
-                .iter()
-                .skip_while(|a| *a == "--")
-                .cloned()
-                .collect();
+            // only a leading `-o FILE` is an option; the rest is the script
+            let mut flags = HashMap::new();
+            let mut rest = &raw[1..];
+            if rest.len() >= 2 && matches!(rest[0].as_str(), "-o" | "--out") {
+                flags.insert("out".to_string(), rest[1].clone());
+                rest = &rest[2..];
+            }
+            let code: Vec<String> = rest.iter().skip_while(|a| *a == "--").cloned().collect();
             Args {
                 pos: vec![code.join(" ")]
                     .into_iter()
                     .filter(|c| !c.is_empty())
                     .collect(),
-                flags: HashMap::new(),
+                flags,
             }
         } else {
             parse_args(&raw[1..])
@@ -1810,6 +1813,9 @@ impl Session {
                     )
                     .await?;
                 let s = v.as_str().unwrap_or("");
+                if let Some(r) = save_out(a, ctx, s) {
+                    return r;
+                }
                 Ok(truncate_chars(s, max))
             }
             "html" => {
@@ -1820,7 +1826,87 @@ impl Session {
                         &[a.pos.first().map(|s| json!(s)).unwrap_or(Value::Null)],
                     )
                     .await?;
+                if let Some(r) = save_out(a, ctx, v.as_str().unwrap_or("")) {
+                    return r;
+                }
                 Ok(truncate_chars(v.as_str().unwrap_or(""), max))
+            }
+            "fetch" | "download" => {
+                // the server's response, fetched by the browser with this session's cookies
+                // (no CORS: it is not the page asking), relative to the current page
+                let raw_url = a.p(0, "url")?;
+                let url = self
+                    .js(&format!(
+                        "(() => {{ try {{ return new URL({u}, location.href).href }} catch {{ return {u} }} }})()",
+                        u = json!(raw_url)
+                    ))
+                    .await
+                    .ok()
+                    .and_then(|v| v.as_str().map(String::from))
+                    .filter(|u| u.contains("://"))
+                    .unwrap_or_else(|| normalize_url(raw_url));
+                let tree = self.call("Page.getFrameTree", json!({})).await?;
+                let frame = tree["frameTree"]["frame"]["id"].clone();
+                let r = self
+                    .call(
+                        "Network.loadNetworkResource",
+                        json!({ "frameId": frame, "url": url,
+                                "options": { "disableCache": false, "includeCredentials": true } }),
+                    )
+                    .await?;
+                let res = &r["resource"];
+                let status = res["httpStatusCode"].as_i64().unwrap_or(0);
+                if res["success"] != true && status == 0 {
+                    bail!(
+                        "fetch {url}: {}",
+                        res["netErrorName"].as_str().unwrap_or("failed")
+                    );
+                }
+                let mut body: Vec<u8> = vec![];
+                if let Some(h) = res["stream"].as_str() {
+                    loop {
+                        let c = self
+                            .call("IO.read", json!({ "handle": h, "size": 1 << 20 }))
+                            .await?;
+                        let d = c["data"].as_str().unwrap_or("");
+                        if c["base64Encoded"] == true {
+                            body.extend(base64::engine::general_purpose::STANDARD.decode(d)?);
+                        } else {
+                            body.extend_from_slice(d.as_bytes());
+                        }
+                        if c["eof"] == true {
+                            break;
+                        }
+                    }
+                    let _ = self.call("IO.close", json!({ "handle": h })).await;
+                }
+                if !(200..300).contains(&status) {
+                    bail!("fetch {url}: HTTP {status}");
+                }
+                let ctype = res["headers"]
+                    .as_object()
+                    .and_then(|h| {
+                        h.iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                            .and_then(|(_, v)| v.as_str())
+                    })
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(r) = save_out(a, ctx, &body) {
+                    return r;
+                }
+                match String::from_utf8(body) {
+                    Ok(t) => {
+                        let max: usize =
+                            a.get(&["max"]).and_then(|m| m.parse().ok()).unwrap_or(8000);
+                        Ok(truncate_chars(&t, max))
+                    }
+                    Err(e) => Ok(format!(
+                        "{} bytes of {}: binary, save it with `fetch {raw_url} -o FILE`",
+                        e.as_bytes().len(),
+                        if ctype.is_empty() { "data" } else { &ctype }
+                    )),
+                }
             }
             "eval" | "js" => {
                 let code = a.pos.join(" ");
@@ -1851,11 +1937,15 @@ impl Session {
                     }
                     v = r["result"].clone();
                 }
-                Ok(match v.get("value") {
+                let text = match v.get("value") {
                     Some(Value::String(s)) => s.clone(),
                     Some(v) => serde_json::to_string(v)?,
                     None => v["description"].as_str().unwrap_or("undefined").to_string(),
-                })
+                };
+                if let Some(r) = save_out(a, ctx, &text) {
+                    return r;
+                }
+                Ok(text)
             }
             "watch" => {
                 let first = a.pos.first().map(|s| s.as_str());
@@ -2825,6 +2915,24 @@ fn tri(v: &Value) -> &'static str {
         Some(false) => "unchecked",
         None => "mixed",
     }
+}
+
+/// `-o FILE` / `--out FILE` on text, html, eval and fetch: write the whole result there
+/// (relative to the caller's directory) instead of printing it.
+fn save_out(a: &Args, ctx: &Ctx, body: impl AsRef<[u8]>) -> Option<Result<String>> {
+    let p = a.get(&["out", "o"])?;
+    let path = ctx.cwd.join(p);
+    let body = body.as_ref();
+    Some(
+        (|| {
+            if let Some(d) = path.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            std::fs::write(&path, body)?;
+            Ok(format!("wrote {} bytes → {}", body.len(), path.display()))
+        })()
+        .map_err(|e: std::io::Error| anyhow!("cannot write {}: {e}", path.display())),
+    )
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {

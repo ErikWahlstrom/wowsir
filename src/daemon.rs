@@ -72,10 +72,14 @@ pub fn build_id() -> String {
         .unwrap_or_default()
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Default)]
 pub struct Resp {
     pub out: String,
     pub code: i32,
+    /// notes about wowsir itself (stale daemon, no daemon): printed to stderr, so stdout
+    /// holds only the command's result (`eval` output stays parseable)
+    #[serde(default)]
+    pub note: String,
 }
 
 /// A session's queue of tab opened/closed events, filled by the browser-level event loop.
@@ -149,6 +153,7 @@ pub async fn run_once(req: Req) -> Resp {
             return Resp {
                 out: "no daemon running (each command runs in its own browser here)".into(),
                 code: 0,
+                ..Default::default()
             }
         }
         _ => {}
@@ -310,7 +315,7 @@ impl Daemon {
             && self.warned.lock().unwrap().insert(req.session.clone());
         let mut resp = self.process(req).await;
         if stale && resp.code != 99 {
-            resp.out.push_str("\n! wowsir was updated after this daemon started, so commands still run the old version. `wowsir stop` switches to the new one (it ends running sessions, including other agents').");
+            resp.note.push_str("! wowsir was updated after this daemon started, so commands still run the old version. `wowsir stop` switches to the new one (it ends running sessions, including other agents').");
         }
         if resp.code == 99 {
             crate::platform::remove_endpoint(&endpoint());
@@ -332,6 +337,7 @@ impl Daemon {
                 return Resp {
                     out: "wowsir daemon stopped".into(),
                     code: 99,
+                    ..Default::default()
                 }
             }
             "sessions" => {
@@ -348,6 +354,7 @@ impl Daemon {
                         out.join("\n")
                     },
                     code: 0,
+                    ..Default::default()
                 };
             }
             "close" => {
@@ -358,11 +365,13 @@ impl Daemon {
                     return Resp {
                         out: format!("closed session {}", req.session),
                         code: 0,
+                        ..Default::default()
                     };
                 }
                 return Resp {
                     out: format!("no session {}", req.session),
                     code: 0,
+                    ..Default::default()
                 };
             }
             "auth-reload" => {
@@ -375,6 +384,7 @@ impl Daemon {
                 return Resp {
                     out: format!("saved logins reloaded into {n} session(s)"),
                     code: 0,
+                    ..Default::default()
                 };
             }
             "auth-forget" => {
@@ -397,6 +407,7 @@ impl Daemon {
                         sessions.len()
                     ),
                     code: 0,
+                    ..Default::default()
                 };
             }
             "status" => {
@@ -411,6 +422,7 @@ impl Daemon {
                         if self.headed { "headed" } else { "headless" }
                     ),
                     code: 0,
+                    ..Default::default()
                 };
             }
             _ => {}
@@ -420,6 +432,7 @@ impl Daemon {
                 out: "daemon is running headless; run `wowsir stop` then retry with --headed"
                     .into(),
                 code: 2,
+                ..Default::default()
             };
         }
         let sess = match self.session(&req.session, req.no_auth).await {
@@ -428,6 +441,7 @@ impl Daemon {
                 return Resp {
                     out: format!("FAIL could not start browser session: {e:#}"),
                     code: 1,
+                    ..Default::default()
                 }
             }
         };
@@ -446,6 +460,7 @@ impl Daemon {
         Resp {
             out: out.text,
             code: if out.ok { 0 } else { 1 },
+            ..Default::default()
         }
     }
 }
@@ -453,7 +468,7 @@ impl Daemon {
 /// Commands that only show the page: their output is the point, so `run` always prints it.
 const SHOWS_PAGE: &[&str] = &[
     "snap", "snapshot", "s", "text", "html", "console", "logs", "net", "network", "url", "title",
-    "cookies", "tabs", "errors", "locator", "selector", "eval", "js",
+    "cookies", "tabs", "errors", "locator", "selector", "eval", "js", "fetch", "download",
 ];
 
 async fn run_batch(
@@ -487,6 +502,7 @@ async fn run_batch(
             return Resp {
                 out: lines.join("\n"),
                 code: 1,
+                ..Default::default()
             };
         }
         let shows_page = step
@@ -514,5 +530,6 @@ async fn run_batch(
     Resp {
         out: lines.join("\n"),
         code: 0,
+        ..Default::default()
     }
 }
