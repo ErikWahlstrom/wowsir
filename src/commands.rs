@@ -2980,6 +2980,8 @@ pub fn render_events(events: Vec<String>, verbose: bool) -> Vec<String> {
             None => groups.push((key, 1)),
         }
     }
+    // the same line every time (requests finish in any order): most frequent first, then by name
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let shown: Vec<String> = groups
         .iter()
         .take(4)

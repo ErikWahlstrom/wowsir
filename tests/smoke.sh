@@ -216,7 +216,7 @@ echo "✓ eval/text/html -o FILE and fetch save pages with the session's cookies
 # they caused; --verbose lists each
 echo "ro.localhost" > "$WOWSIR_READONLY_FILE"
 out=$("$K" -s noisy open "ro.localhost:$PORT/ro-noisy.html") || fail "open ro-noisy: $out"
-echo "$out" | grep -q '^! read-only: blocked 5 writes: POST /collect ×3, POST /api/telemetry, POST /api/session/refresh (+2 page errors they caused)' || fail "no read-only summary: $out"
+echo "$out" | grep -q '^! read-only: blocked 5 writes: POST /collect ×3, POST /api/session/refresh, POST /api/telemetry (+2 page errors they caused)' || fail "no read-only summary: $out"
 if echo "$out" | grep -q -e 'blocked POST /collect?e=view' -e 'uncaught TypeError'; then fail "read-only detail shown without --verbose: $out"; fi
 echo "$out" | grep -q 'console.warn: cookie banner' || fail "summary hid an unrelated warning: $out"
 out=$("$K" -s noisy --verbose reload)
