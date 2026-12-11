@@ -223,3 +223,21 @@ out=$("$K" -s noisy --verbose reload)
 echo "$out" | grep -q 'blocked POST /collect?e=view' && echo "$out" | grep -q 'uncaught TypeError: Failed to fetch' || fail "--verbose did not list each: $out"
 "$K" -s noisy -q close >/dev/null
 echo "✓ read-only folds blocked writes into one line; --verbose lists them"
+
+# a window per session: --headed moves only that session (with its cookies and page) to a
+# visible browser; the others keep running. WOWSIR_TEST_NO_WINDOW: that browser is hidden in CI.
+export WOWSIR_TEST_NO_WINDOW=1
+"$K" -s hid -q open "localhost:$PORT/panel.html" >/dev/null
+"$K" -s win -q open "http://sub.app.localhost:$PORT/set-parent-cookie" >/dev/null
+out=$("$K" -s win --headed open "http://sub.app.localhost:$PORT/whoami") || fail "--headed on a hidden session: $out"
+echo "$out" | grep -q '^! session win moved to a visible window' || fail "no move note: $out"
+echo "$out" | grep -q 'cookie: sid=abc123' || fail "cookies did not move with the session: $out"
+"$K" -s win url | grep -q "/whoami" || fail "moved session lost its page"
+"$K" -s hid url | grep -q "panel.html" || fail "--headed on one session ended another"
+"$K" sessions | grep -q "^win .*(window)" || fail "sessions does not mark the window: $("$K" sessions)"
+"$K" status | grep -q "1 in a window" || fail "status: $("$K" status)"
+out=$("$K" -s win --headed url)
+if echo "$out" | grep -q "moved"; then fail "a session already in a window moved again: $out"; fi
+"$K" -s win -q close >/dev/null; "$K" -s hid -q close >/dev/null
+unset WOWSIR_TEST_NO_WINDOW
+echo "✓ --headed moves one session to a window and leaves the others running"

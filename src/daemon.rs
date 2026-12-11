@@ -92,8 +92,11 @@ type TabQueue = (
 );
 
 struct Daemon {
-    browser: Mutex<Option<Browser>>,
+    /// [hidden, visible]: each starts when a session first needs it, so a session can get a
+    /// window (--headed) without ending the others
+    browsers: [Mutex<Option<Browser>>; 2],
     sessions: Mutex<HashMap<String, Arc<Mutex<Session>>>>,
+    /// new sessions get a window (the daemon was started with --headed / WOWSIR_HEADED)
     headed: bool,
     /// browserContextId -> that session's tab event queue
     contexts: Arc<std::sync::Mutex<HashMap<String, TabQueue>>>,
@@ -117,7 +120,7 @@ pub async fn run(headed: bool) -> Result<()> {
     {
         let d2 = daemon.clone();
         tokio::spawn(async move {
-            let _ = d2.ensure_browser().await;
+            let _ = d2.ensure_browser(headed).await;
         });
     }
     // idle shutdown
@@ -166,14 +169,16 @@ pub async fn run_once(req: Req) -> Resp {
     for (_, s) in d.sessions.lock().await.drain() {
         s.lock().await.close().await;
     }
-    drop(d.browser.lock().await.take());
+    for b in &d.browsers {
+        drop(b.lock().await.take());
+    }
     resp
 }
 
 impl Daemon {
     fn new(headed: bool) -> Daemon {
         Daemon {
-            browser: Mutex::new(None),
+            browsers: [Mutex::new(None), Mutex::new(None)],
             sessions: Mutex::new(HashMap::new()),
             headed,
             contexts: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -187,21 +192,34 @@ impl Daemon {
         for (_, s) in self.sessions.lock().await.drain() {
             s.lock().await.close().await;
         }
-        drop(self.browser.lock().await.take());
+        for b in &self.browsers {
+            drop(b.lock().await.take());
+        }
         crate::platform::remove_endpoint(&endpoint());
         std::process::exit(0);
     }
 
-    async fn ensure_browser(&self) -> Result<Arc<crate::cdp::Cdp>> {
-        let mut b = self.browser.lock().await;
+    async fn ensure_browser(&self, headed: bool) -> Result<Arc<crate::cdp::Cdp>> {
+        let mut b = self.browsers[headed as usize].lock().await;
         let dead = match b.as_mut() {
             Some(br) => br.child.try_wait().ok().flatten().is_some(),
             None => true,
         };
         if dead {
-            self.sessions.lock().await.clear();
+            // the sessions that lived in it are gone with it (e.g. its window was closed)
+            let mut sessions = self.sessions.lock().await;
+            let mut gone = vec![];
+            for (name, s) in sessions.iter() {
+                if s.lock().await.headed == headed {
+                    gone.push(name.clone());
+                }
+            }
+            for name in gone {
+                sessions.remove(&name);
+            }
+            drop(sessions);
             *b = None;
-            let br = browser::start(self.headed).await?;
+            let br = browser::start(headed).await?;
             // follow pages the sites open (popups, target=_blank) and close
             let mut rx = br.cdp.subscribe("");
             let contexts = self.contexts.clone();
@@ -272,15 +290,42 @@ impl Daemon {
         Ok(b.as_ref().unwrap().cdp.clone())
     }
 
-    async fn session(&self, name: &str, no_auth: bool) -> Result<Arc<Mutex<Session>>> {
-        if let Some(s) = self.sessions.lock().await.get(name) {
-            return Ok(s.clone());
+    /// The session `name`, created in the hidden or the visible browser. Asking for a window
+    /// (`headed`) for a session that lives in the hidden one moves it there: cookies and the
+    /// current page carry over (what's typed into the page does not). Returns a note then.
+    async fn session(
+        &self,
+        name: &str,
+        no_auth: bool,
+        headed: bool,
+    ) -> Result<(Arc<Mutex<Session>>, Option<String>)> {
+        let existing = self.sessions.lock().await.get(name).cloned();
+        let mut carry = None;
+        if let Some(s) = existing {
+            if !headed || s.lock().await.headed {
+                return Ok((s, None));
+            }
+            // move it to a window
+            let old = s.lock().await;
+            let cookies = old
+                .storage("Storage.getCookies", serde_json::json!({}))
+                .await
+                .ok()
+                .and_then(|r| r["cookies"].as_array().cloned())
+                .unwrap_or_default();
+            carry = Some((cookies, old.url()));
+            self.contexts.lock().unwrap().remove(&old.browser_ctx);
+            old.close().await;
+            drop(old);
+            self.sessions.lock().await.remove(name);
         }
+        let headed = headed || self.headed;
         let mut last_err = None;
         for _ in 0..2 {
-            let cdp = self.ensure_browser().await?;
+            let cdp = self.ensure_browser(headed).await?;
             match Session::create(cdp, name).await {
                 Ok(mut s) => {
+                    s.headed = headed;
                     if !no_auth {
                         s.load_auth_dir().await;
                     }
@@ -288,16 +333,43 @@ impl Daemon {
                         s.browser_ctx.clone(),
                         (s.tab_events.clone(), s.guard.clone()),
                     );
+                    let mut note = None;
+                    if let Some((cookies, url)) = carry.take() {
+                        let cookies: Vec<_> =
+                            cookies.iter().map(crate::login::clean_cookie).collect();
+                        if !cookies.is_empty() {
+                            let _ = s
+                                .storage(
+                                    "Storage.setCookies",
+                                    serde_json::json!({ "cookies": cookies }),
+                                )
+                                .await;
+                        }
+                        let ctx = Ctx {
+                            cwd: std::env::temp_dir(),
+                            quiet: true,
+                            full_after: false,
+                            timeout: None,
+                            strict_targets: false,
+                            verbose: false,
+                        };
+                        if url.contains("://") && !url.starts_with("about:") {
+                            let _ = s.exec(&["open".to_string(), url.clone()], &ctx).await;
+                        }
+                        note = Some(format!(
+                            "! session {name} moved to a visible window (its cookies and page {url} came along; what was typed into the page did not). Other sessions keep running hidden"
+                        ));
+                    }
                     let s = Arc::new(Mutex::new(s));
                     self.sessions
                         .lock()
                         .await
                         .insert(name.to_string(), s.clone());
-                    return Ok(s);
+                    return Ok((s, note));
                 }
                 Err(e) => {
                     // browser probably died: force relaunch
-                    if let Some(mut b) = self.browser.lock().await.take() {
+                    if let Some(mut b) = self.browsers[headed as usize].lock().await.take() {
                         let _ = b.child.kill();
                     }
                     last_err = Some(e);
@@ -347,8 +419,9 @@ impl Daemon {
                 let s = self.sessions.lock().await;
                 let mut out = vec![];
                 for (name, sess) in s.iter() {
-                    let url = sess.lock().await.url();
-                    out.push(format!("{name}  {url}"));
+                    let sess = sess.lock().await;
+                    let win = if sess.headed { "  (window)" } else { "" };
+                    out.push(format!("{name}  {}{win}", sess.url()));
                 }
                 return Resp {
                     out: if out.is_empty() {
@@ -414,15 +487,29 @@ impl Daemon {
                 };
             }
             "status" => {
-                let b = self.browser.lock().await;
-                let n = self.sessions.lock().await.len();
+                let hidden = self.browsers[0].lock().await.is_some();
+                let visible = self.browsers[1].lock().await.is_some();
+                let (mut n, mut w) = (0, 0);
+                for s in self.sessions.lock().await.values() {
+                    n += 1;
+                    w += s.lock().await.headed as usize;
+                }
                 return Resp {
                     out: format!(
-                        "daemon pid {} · browser {} · {} session(s) · {}",
+                        "daemon pid {} · browser {} · {} session(s){} · {}",
                         std::process::id(),
-                        if b.is_some() { "up" } else { "down" },
+                        if hidden || visible { "up" } else { "down" },
                         n,
-                        if self.headed { "headed" } else { "headless" }
+                        if w > 0 {
+                            format!(" ({w} in a window)")
+                        } else {
+                            String::new()
+                        },
+                        match (hidden, visible) {
+                            (true, true) => "headless + headed",
+                            (false, true) => "headed",
+                            _ => "headless",
+                        }
                     ),
                     code: 0,
                     ..Default::default()
@@ -430,15 +517,7 @@ impl Daemon {
             }
             _ => {}
         }
-        if req.headed && !self.headed {
-            return Resp {
-                out: "daemon is running headless; run `wowsir stop` then retry with --headed"
-                    .into(),
-                code: 2,
-                ..Default::default()
-            };
-        }
-        let sess = match self.session(&req.session, req.no_auth).await {
+        let (sess, moved) = match self.session(&req.session, req.no_auth, req.headed).await {
             Ok(s) => s,
             Err(e) => {
                 return Resp {
@@ -457,15 +536,20 @@ impl Daemon {
             strict_targets: req.strict_targets,
             verbose: req.verbose,
         };
-        if let Some(batch) = req.batch {
-            return run_batch(&mut s, batch, ctx, req.show).await;
+        let mut resp = if let Some(batch) = req.batch {
+            run_batch(&mut s, batch, ctx, req.show).await
+        } else {
+            let out = s.exec(&req.cmd, &ctx).await;
+            Resp {
+                out: out.text,
+                code: if out.ok { 0 } else { 1 },
+                ..Default::default()
+            }
+        };
+        if let Some(m) = moved {
+            resp.out = format!("{m}\n{}", resp.out);
         }
-        let out = s.exec(&req.cmd, &ctx).await;
-        Resp {
-            out: out.text,
-            code: if out.ok { 0 } else { 1 },
-            ..Default::default()
-        }
+        resp
     }
 }
 

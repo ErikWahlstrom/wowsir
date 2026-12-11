@@ -164,6 +164,8 @@ fn playwright_dirs() -> Vec<PathBuf> {
 /// Launch Chromium and check that it answers. If Chrome's own sandbox can't start
 /// (containers, bwrap and other sandboxes), retry once without it, as Playwright does.
 pub async fn start(headed: bool) -> Result<Browser> {
+    // tests: the "visible" browser is a second hidden one (CI runners have no screen)
+    let headed = headed && std::env::var_os("WOWSIR_TEST_NO_WINDOW").is_none();
     let mut br = launch(headed, false)?;
     let Err(e) = br
         .cdp

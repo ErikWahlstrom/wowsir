@@ -72,7 +72,7 @@ TARGETS (T)  @e12               ref from a snapshot (stable while the element li
 
 MCP        wowsir mcp   (stdio MCP server: tools `browser` + `browser_run`, same commands and output as this CLI)
            add to Claude Code: claude mcp add --scope user wowsir -- wowsir mcp
-GLOBAL     -q quiet (no diff) · --snap full snapshot after actions · --timeout MS · --headed · --no-auth · --verbose (each blocked write, not a summary)
+GLOBAL     -q quiet (no diff) · --snap full snapshot after actions · --timeout MS · --headed (this session in a visible window; others stay hidden) · --no-auth · --verbose (each blocked write, not a summary)
 After each action wowsir waits for the page to settle (network + DOM quiet), then prints:
   ok <action> · <ms>   then  → new url,  ! console/network errors/dialogs,  · console.warn summary,  ~ diff of the page (+ added, - removed)
 "#;
@@ -530,7 +530,7 @@ fn send(req: &Req, autostart: bool) -> Result<Resp, String> {
         Err(e) if autostart && e.kind() == std::io::ErrorKind::PermissionDenied => {
             return Ok(run_in_process(req, Some(e.to_string())));
         }
-        Err(_) if autostart => match start_daemon(req.headed) {
+        Err(_) if autostart => match start_daemon() {
             Ok(s) => s,
             Err(e) if blocked(&e) => return Ok(run_in_process(req, Some(e))),
             Err(e) => return Err(e),
@@ -589,7 +589,7 @@ fn run_in_process(req: &Req, why: Option<String>) -> Resp {
     resp
 }
 
-fn start_daemon(headed: bool) -> Result<platform::ClientStream, String> {
+fn start_daemon() -> Result<platform::ClientStream, String> {
     let dir = daemon::dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let log = std::fs::OpenOptions::new()
@@ -600,9 +600,7 @@ fn start_daemon(headed: bool) -> Result<platform::ClientStream, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
     cmd.arg("__daemon");
-    if headed {
-        cmd.arg("--headed");
-    }
+    // no --headed: a window is per session (Req.headed), not for the whole daemon
     cmd.stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log);
