@@ -232,7 +232,10 @@ impl Browser {
 
 pub fn launch(headed: bool, force_no_sandbox: bool) -> Result<Browser> {
     let (bin, _shell) = find_chrome(headed)?;
-    let profile = std::env::temp_dir().join(format!("wowsir-profile-{}", std::process::id()));
+    // one profile per browser: `login` runs two at once (the window and a hidden checker)
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let profile = std::env::temp_dir().join(format!("wowsir-profile-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&profile);
     std::fs::create_dir_all(&profile)?;
 
