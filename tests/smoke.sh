@@ -9,6 +9,9 @@ PORT=8765
 export WOWSIR_HOME="$(mktemp -d "${TMPDIR:-/tmp}/wowsir-smoke.XXXXXX")"
 export WOWSIR_AUTH_DIR="$WOWSIR_HOME/auth"
 export WOWSIR_READONLY_FILE="$WOWSIR_HOME/readonly"   # not the user's read-only site list
+# --headed opens a second, hidden browser instead of a window (runners have no screen). Set
+# before the daemon starts: it is the daemon that launches browsers.
+export WOWSIR_TEST_NO_WINDOW=1
 PY=$(command -v python3 || command -v python)   # Windows runners only have `python`
 "$PY" tests/serve.py $PORT tests/fixtures & SRV=$!
 trap 'kill $SRV 2>/dev/null; "$K" stop >/dev/null 2>&1; rm -rf "$WOWSIR_HOME"' EXIT
@@ -225,8 +228,7 @@ echo "$out" | grep -q 'blocked POST /collect?e=view' && echo "$out" | grep -q 'u
 echo "✓ read-only folds blocked writes into one line; --verbose lists them"
 
 # a window per session: --headed moves only that session (with its cookies and page) to a
-# visible browser; the others keep running. WOWSIR_TEST_NO_WINDOW: that browser is hidden in CI.
-export WOWSIR_TEST_NO_WINDOW=1
+# visible browser; the others keep running (WOWSIR_TEST_NO_WINDOW, set above: hidden here too)
 "$K" -s hid -q open "localhost:$PORT/panel.html" >/dev/null
 "$K" -s win -q open "http://sub.app.localhost:$PORT/set-parent-cookie" >/dev/null
 out=$("$K" -s win --headed open "http://sub.app.localhost:$PORT/whoami") || fail "--headed on a hidden session: $out"
@@ -239,5 +241,4 @@ echo "$out" | grep -q 'cookie: sid=abc123' || fail "cookies did not move with th
 out=$("$K" -s win --headed url)
 if echo "$out" | grep -q "moved"; then fail "a session already in a window moved again: $out"; fi
 "$K" -s win -q close >/dev/null; "$K" -s hid -q close >/dev/null
-unset WOWSIR_TEST_NO_WINDOW
 echo "✓ --headed moves one session to a window and leaves the others running"
