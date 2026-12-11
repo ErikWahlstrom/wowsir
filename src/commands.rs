@@ -42,6 +42,8 @@ pub struct Ctx {
     /// Inside `run`: a target that matches several elements fails the step
     /// (a test must say which one it means) instead of only warning.
     pub strict_targets: bool,
+    /// --verbose: list every write read-only blocked (and the errors it caused) instead of a summary
+    pub verbose: bool,
 }
 
 // ----------------------------------------------------------------- arg parsing
@@ -583,8 +585,7 @@ impl Session {
                             t.push_str(&format!("\n! {m}"));
                         }
                     }
-                    let ev = self.drain_events();
-                    for e in ev {
+                    for e in render_events(self.drain_events(), ctx.verbose) {
                         t.push_str(&format!("\n! {e}"));
                     }
                     Out::ok(t)
@@ -592,7 +593,7 @@ impl Session {
             }
             Err(e) => {
                 let mut t = format!("FAIL {}: {e}", shell_words::join(raw));
-                for ev in self.drain_events() {
+                for ev in render_events(self.drain_events(), ctx.verbose) {
                     t.push_str(&format!("\n! {ev}"));
                 }
                 let msg = e.to_string();
@@ -733,7 +734,7 @@ impl Session {
         let unauthorized = events.iter().any(|e| {
             e.starts_with("net 401 ") && e.split(' ').nth(3).is_some_and(|u| u.starts_with('/'))
         });
-        for e in events {
+        for e in render_events(events, ctx.verbose) {
             t.push_str(&format!("\n! {e}"));
         }
         if let Some(w) = self.warnings_line() {
@@ -2933,6 +2934,95 @@ fn save_out(a: &Args, ctx: &Ctx, body: impl AsRef<[u8]>) -> Option<Result<String
         })()
         .map_err(|e: std::io::Error| anyhow!("cannot write {}: {e}", path.display())),
     )
+}
+
+/// Read-only on a busy page (a sign-in page with tracking) blocks many writes, and the
+/// page then logs errors only because of those blocks. Unless `verbose`, fold them into
+/// one line: "blocked 5 writes: POST /collect ×3, … (+2 page errors they caused)".
+/// A blocked GET keeps its own line: it says how to allow it.
+pub fn render_events(events: Vec<String>, verbose: bool) -> Vec<String> {
+    let is_block = |e: &str| e.starts_with("read-only: blocked ") && !e.contains("readonly allow");
+    let n_blocks = events.iter().filter(|e| is_block(e)).count();
+    if verbose || n_blocks == 0 {
+        return events;
+    }
+    // errors a blocked request causes in the page (fetch/XHR rejected)
+    let caused = |e: &str| {
+        (e.starts_with("console.error") || e.starts_with("uncaught") || e.starts_with("unhandled"))
+            && [
+                "Failed to fetch",
+                "NetworkError",
+                "Load failed",
+                "ERR_BLOCKED_BY_CLIENT",
+                "ERR_FAILED",
+                "network error",
+            ]
+            .iter()
+            .any(|k| e.contains(k))
+    };
+    let n_caused = events.iter().filter(|e| caused(e)).count();
+    if n_blocks == 1 && n_caused == 0 {
+        return events;
+    }
+    // "POST /collect ×3": grouped by method + path (query dropped)
+    let mut groups: Vec<(String, usize)> = vec![];
+    for e in events.iter().filter(|e| is_block(e)) {
+        let rest = e.trim_start_matches("read-only: blocked ");
+        let mut w = rest.split_whitespace();
+        let (m, u) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+        let key = if m == "a" {
+            "WebSocket message".to_string() // "blocked a WebSocket message to …"
+        } else {
+            format!("{m} {}", u.split(['?', '#']).next().unwrap_or(u))
+        };
+        match groups.iter_mut().find(|g| g.0 == key) {
+            Some(g) => g.1 += 1,
+            None => groups.push((key, 1)),
+        }
+    }
+    // the same line every time (requests finish in any order): most frequent first, then by name
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let shown: Vec<String> = groups
+        .iter()
+        .take(4)
+        .map(|(k, n)| {
+            if *n > 1 {
+                format!("{k} ×{n}")
+            } else {
+                k.clone()
+            }
+        })
+        .collect();
+    let more = groups.len().saturating_sub(4);
+    let mut line = format!(
+        "read-only: blocked {n_blocks} writes: {}{}",
+        shown.join(", "),
+        if more > 0 {
+            format!(", … {more} more")
+        } else {
+            String::new()
+        }
+    );
+    if n_caused > 0 {
+        line.push_str(&format!(
+            " (+{n_caused} page error{} they caused)",
+            if n_caused == 1 { "" } else { "s" }
+        ));
+    }
+    line.push_str(" · --verbose lists each; `wowsir net --request PATH` shows what one sent");
+    let mut out = vec![];
+    let mut placed = false;
+    for e in events {
+        if is_block(&e) || caused(&e) {
+            if !placed {
+                out.push(line.clone());
+                placed = true;
+            }
+        } else {
+            out.push(e);
+        }
+    }
+    out
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {

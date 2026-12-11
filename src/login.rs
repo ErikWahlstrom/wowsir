@@ -332,6 +332,7 @@ async fn check(
                 full_after: false,
                 timeout: Some(Duration::from_secs(30)),
                 strict_targets: false,
+                verbose: false,
             };
             let o = s.exec(&["open".to_string(), url.to_string()], &ctx).await;
             if !o.ok {

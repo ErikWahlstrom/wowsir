@@ -1,0 +1,11 @@
+<!doctype html>
+<title>Sign in</title>
+<h1>Sign in</h1>
+<form><input type=password aria-label=Password><button>Sign in</button></form>
+<script>
+  // what a sign-in page sends on load: tracking beacons, a telemetry POST, a session check
+  for (const e of ["view", "consent", "timing"]) navigator.sendBeacon("/collect?e=" + e, "x");
+  fetch("/api/telemetry", { method: "POST", body: "{}" }).catch((e) => console.error("telemetry failed", e));
+  fetch("/api/session/refresh", { method: "POST" }).then((r) => r.json());
+  console.warn("cookie banner: no consent stored");
+</script>

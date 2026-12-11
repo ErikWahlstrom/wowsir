@@ -72,7 +72,7 @@ TARGETS (T)  @e12               ref from a snapshot (stable while the element li
 
 MCP        wowsir mcp   (stdio MCP server: tools `browser` + `browser_run`, same commands and output as this CLI)
            add to Claude Code: claude mcp add --scope user wowsir -- wowsir mcp
-GLOBAL     -q quiet (no diff) · --snap full snapshot after actions · --timeout MS · --headed · --no-auth
+GLOBAL     -q quiet (no diff) · --snap full snapshot after actions · --timeout MS · --headed · --no-auth · --verbose (each blocked write, not a summary)
 After each action wowsir waits for the page to settle (network + DOM quiet), then prints:
   ok <action> · <ms>   then  → new url,  ! console/network errors/dialogs,  · console.warn summary,  ~ diff of the page (+ added, - removed)
 "#;
@@ -126,6 +126,7 @@ fn main() {
                 }
                 "-q" | "--quiet" => req.quiet = true,
                 "--snap" => req.full_after = true,
+                "--verbose" => req.verbose = true,
                 "--headed" => req.headed = true,
                 "--no-auth" => req.no_auth = true,
                 "--timeout" if i + 1 < argv.len() => {

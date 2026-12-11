@@ -50,6 +50,9 @@ pub struct Req {
     /// On for steps piped in (`run -`) and with `run --show`.
     #[serde(default)]
     pub show: bool,
+    /// --verbose: list each write read-only blocked instead of one summary line
+    #[serde(default)]
+    pub verbose: bool,
     /// the client's build_id(): a daemon started from another build says so
     #[serde(default)]
     pub build: String,
@@ -452,6 +455,7 @@ impl Daemon {
             full_after: req.full_after,
             timeout: req.timeout.map(Duration::from_millis),
             strict_targets: req.strict_targets,
+            verbose: req.verbose,
         };
         if let Some(batch) = req.batch {
             return run_batch(&mut s, batch, ctx, req.show).await;
@@ -487,6 +491,7 @@ async fn run_batch(
         full_after: false,
         timeout: ctx.timeout,
         strict_targets: ctx.strict_targets,
+        verbose: ctx.verbose,
     };
     for (i, (lineno, step)) in steps.iter().enumerate() {
         let last = i == total - 1;
