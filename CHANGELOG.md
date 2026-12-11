@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/ErikWahlstrom/wowsir/compare/v0.7.1...v0.8.0) (2026-12-11)
+
+
+### Features
+
+* --headed opens a window for one session without ending the others ([#32](https://github.com/ErikWahlstrom/wowsir/issues/32)) ([e0a5970](https://github.com/ErikWahlstrom/wowsir/commit/e0a5970994d5e8d5089624a214859d50fae94ee7))
+* fetch URL and -o FILE save pages; eval prints only its result ([#30](https://github.com/ErikWahlstrom/wowsir/issues/30)) ([82cc4e5](https://github.com/ErikWahlstrom/wowsir/commit/82cc4e5d66b29d89b3299b55fe3aa4ddbdb0a9f0))
+* read-only folds blocked writes into one summary line (--verbose lists each) ([#31](https://github.com/ErikWahlstrom/wowsir/issues/31)) ([9b1598b](https://github.com/ErikWahlstrom/wowsir/commit/9b1598bfe66dd2dfb82d933f5fdfd27e98c033c5))
+* saved logins encrypted on Windows; login --keep deletes them after a time ([#33](https://github.com/ErikWahlstrom/wowsir/issues/33)) ([07e8a13](https://github.com/ErikWahlstrom/wowsir/commit/07e8a130027939f157779be02acd8413816c4125))
+
+
+### Bug Fixes
+
+* login checks the sign-in works before saving; says "login incomplete" otherwise ([#28](https://github.com/ErikWahlstrom/wowsir/issues/28)) ([51f05eb](https://github.com/ErikWahlstrom/wowsir/commit/51f05ebdc3c938a9148800a4fa2886008dc0299a))
+
 ## [0.7.1](https://github.com/ErikWahlstrom/wowsir/compare/v0.7.0...v0.7.1) (2026-11-28)
 
 
