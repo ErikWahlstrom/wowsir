@@ -1,0 +1,7 @@
+# Windows: link the C runtime into wowsir.exe, so it runs on a fresh Windows without the
+# Visual C++ Redistributable (vcruntime140.dll)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
