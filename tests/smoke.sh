@@ -211,3 +211,15 @@ if out=$("$K" -s dl fetch no-such-page 2>&1); then fail "fetch of a 404 succeede
 echo "$out" | grep -q "HTTP 404" || fail "fetch 404 message: $out"
 "$K" -s dl -q close >/dev/null
 echo "✓ eval/text/html -o FILE and fetch save pages with the session's cookies"
+
+# read-only on a busy sign-in page: one summary line for the blocked writes and the errors
+# they caused; --verbose lists each
+echo "ro.localhost" > "$WOWSIR_READONLY_FILE"
+out=$("$K" -s noisy open "ro.localhost:$PORT/ro-noisy.html") || fail "open ro-noisy: $out"
+echo "$out" | grep -q '^! read-only: blocked 5 writes: POST /collect ×3, POST /api/telemetry, POST /api/session/refresh (+2 page errors they caused)' || fail "no read-only summary: $out"
+if echo "$out" | grep -q -e 'blocked POST /collect?e=view' -e 'uncaught TypeError'; then fail "read-only detail shown without --verbose: $out"; fi
+echo "$out" | grep -q 'console.warn: cookie banner' || fail "summary hid an unrelated warning: $out"
+out=$("$K" -s noisy --verbose reload)
+echo "$out" | grep -q 'blocked POST /collect?e=view' && echo "$out" | grep -q 'uncaught TypeError: Failed to fetch' || fail "--verbose did not list each: $out"
+"$K" -s noisy -q close >/dev/null
+echo "✓ read-only folds blocked writes into one line; --verbose lists them"

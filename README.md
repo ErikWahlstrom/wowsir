@@ -140,7 +140,7 @@ For looking at systems you must not change. `wowsir readonly on` blocks, for the
 - GETs whose path says `logout`, `logoff`, `signout`, `delete`, `remove` or `destroy` (a stray `/logout` would also end your saved login)
 - service workers are bypassed, so one can't send writes wowsir doesn't see
 
-Each block is reported in the action's output, the page sees an ordinary network failure, and `wowsir net --request PATTERN` shows the payload. `mock` rules answer first (`mock POST /api/save 200` fakes a save), and `readonly allow PATTERN` lets a read that's sent as POST through.
+Each block is reported in the action's output (several at once fold into one line, `read-only: blocked 5 writes: POST /collect ×3, …`, which also counts the page errors the blocks caused; `--verbose` lists each), the page sees an ordinary network failure, and `wowsir net --request PATTERN` shows the payload. `mock` rules answer first (`mock POST /api/save 200` fakes a save), and `readonly allow PATTERN` lets a read that's sent as POST through.
 
 `readonly strict` also fails the step that tried to write, so a test with `readonly strict` at the top catches accidental writes.
 

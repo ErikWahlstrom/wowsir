@@ -17,7 +17,7 @@ On a real or shared system (production, a customer's tenant, anything you weren'
 wowsir readonly on
 ```
 
-Then saves, deletes, form posts, WebSocket messages and GETs whose path says `logout`/`delete`/`remove` are blocked. That covers this tab, its frames, and popups or tabs it opens (from their first request). Each block prints `! read-only: blocked POST /api/lights/3 …`, the page shows its normal failure, and `wowsir net --request /api/lights` shows the payload it would have sent. Clicking Save to see what a form sends is therefore safe.
+Then saves, deletes, form posts, WebSocket messages and GETs whose path says `logout`/`delete`/`remove` are blocked. That covers this tab, its frames, and popups or tabs it opens (from their first request). Each block prints `! read-only: blocked POST /api/lights/3 …` (several fold into `blocked 5 writes: POST /collect ×3, … (+2 page errors they caused)`; add `--verbose` to list each), the page shows its normal failure, and `wowsir net --request /api/lights` shows the payload it would have sent. Clicking Save to see what a form sends is therefore safe.
 
 - Some sites open read-only by themselves: the user lists them in `~/.wowsir/readonly`, and `open` says so. A line with `lock` means you can't turn it off; ask the user instead of working around it.
 - When the user asks you to change something, turn it off for that one change, then on again:
