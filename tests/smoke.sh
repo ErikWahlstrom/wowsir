@@ -242,3 +242,22 @@ out=$("$K" -s win --headed url)
 if echo "$out" | grep -q "moved"; then fail "a session already in a window moved again: $out"; fi
 "$K" -s win -q close >/dev/null; "$K" -s hid -q close >/dev/null
 echo "✓ --headed moves one session to a window and leaves the others running"
+
+# saved logins: encrypted for the Windows user (DPAPI) and still loaded; `login --keep`
+# deletes one when its time is up; the success message says how to remove it
+out=$(WOWSIR_LOGIN_HEADLESS=1 "$K" --timeout 30000 login "http://localhost:$PORT/mfa/app" --keep 6s 2>&1) || fail "login --keep: $out"
+echo "$out" | grep -q '`wowsir logout localhost` deletes it; it deletes itself after 6s' || fail "login does not say how to remove it: $out"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)
+  grep -q '"wowsirProtected"' "$WOWSIR_AUTH_DIR/localhost.json" || fail "saved login not encrypted on Windows"
+  if grep -q 'mfa_auth' "$WOWSIR_AUTH_DIR/localhost.json"; then fail "cookie readable in the saved login on Windows"; fi
+  echo "$out" | grep -q "encrypted for this Windows user" || fail "login does not say it is encrypted: $out"
+  ;;
+esac
+"$K" -s keep1 open "http://localhost:$PORT/mfa/app" | grep -q 'secret docs' || fail "saved login (encrypted on Windows) did not load"
+"$K" -s keep1 -q close >/dev/null
+sleep 6
+out=$("$K" -s keep2 open "http://localhost:$PORT/mfa/app")
+echo "$out" | grep -q "reached its \`login --keep\` time and was deleted" || fail "no note for a login past --keep: $out"
+[ ! -e "$WOWSIR_AUTH_DIR/localhost.json" ] || fail "a login past --keep was not deleted"
+"$K" -s keep2 -q close >/dev/null
+echo "✓ saved logins: encrypted on Windows, --keep deletes them, login says how to remove one"

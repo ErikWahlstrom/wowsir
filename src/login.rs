@@ -144,11 +144,88 @@ pub fn import_from(browser_url: &str, matching: &str, out: &Path) -> Result<(usi
         .collect();
     domains.sort();
     domains.dedup();
-    write_private(
-        out,
-        &serde_json::to_string_pretty(&json!({ "cookies": picked, "origins": [] }))?,
-    )?;
+    write_login(out, &json!({ "cookies": picked, "origins": [] }))?;
     Ok((picked.len(), domains))
+}
+
+/// Read a saved login or storage-state file; one encrypted by `write_login` is decrypted.
+pub fn read_state(p: &Path) -> Result<Value> {
+    let t = std::fs::read_to_string(p).map_err(|e| anyhow!("{}: {e}", p.display()))?;
+    let v: Value = serde_json::from_str(&t).map_err(|e| anyhow!("{}: {e}", p.display()))?;
+    let Some(enc) = v["wowsirProtected"].as_str() else {
+        return Ok(v);
+    };
+    use base64::Engine;
+    let raw = base64::engine::general_purpose::STANDARD.decode(enc)?;
+    let plain = crate::platform::unprotect(&raw).map_err(|e| anyhow!("{}: {e}", p.display()))?;
+    Ok(serde_json::from_slice(&plain)?)
+}
+
+/// Write a login. In the saved-logins folder on Windows it is encrypted for this Windows
+/// user (DPAPI); elsewhere (or `--out` outside that folder, e.g. for Playwright) it is
+/// plain storage-state JSON, readable only by its owner.
+pub fn write_login(p: &Path, state: &Value) -> Result<()> {
+    let body = serde_json::to_string_pretty(state)?;
+    let in_auth_dir = p.parent().is_some_and(|d| d == auth_dir());
+    let body = match crate::platform::protect(body.as_bytes()).filter(|_| in_auth_dir) {
+        Some(enc) => {
+            use base64::Engine;
+            serde_json::to_string_pretty(&json!({
+                "wowsirProtected": base64::engine::general_purpose::STANDARD.encode(enc?),
+                "about": "a wowsir saved login, encrypted for this Windows user; `wowsir logout <site>` deletes it",
+            }))?
+        }
+        None => body,
+    };
+    write_private(p, &body)
+}
+
+/// `login --keep 8h`: "30m", "8h", "2d", "90s" → seconds.
+pub fn parse_keep(s: &str) -> Result<u64> {
+    let (n, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
+    let n: u64 = n
+        .parse()
+        .map_err(|_| anyhow!("--keep takes a time like 30m, 8h or 2d (got '{s}')"))?;
+    let mult = match unit {
+        "s" => 1,
+        "m" | "min" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        _ => bail!("--keep takes a time like 30m, 8h or 2d (got '{s}')"),
+    };
+    Ok(n * mult)
+}
+
+/// Delete saved logins whose `login --keep` time is up. Returns their names.
+pub fn purge_kept() -> Vec<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut gone = vec![];
+    let Ok(rd) = std::fs::read_dir(auth_dir()) else {
+        return gone;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Ok(v) = read_state(&p) else { continue };
+        if v["wowsir"]["deleteAfter"]
+            .as_u64()
+            .is_some_and(|t| t <= now)
+            && std::fs::remove_file(&p).is_ok()
+        {
+            gone.push(
+                p.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+    }
+    gone
 }
 
 pub fn write_private(path: &Path, body: &str) -> Result<()> {
@@ -160,7 +237,7 @@ pub fn write_private(path: &Path, body: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn run(url: &str, out: &Path, timeout: Duration) -> Result<usize> {
+pub async fn run(url: &str, out: &Path, timeout: Duration, keep: Option<u64>) -> Result<usize> {
     // WOWSIR_LOGIN_HEADLESS: for tests (no one to sign in, the page signs itself in)
     let b = browser::start(std::env::var_os("WOWSIR_LOGIN_HEADLESS").is_none()).await?;
     let cdp = b.cdp.clone();
@@ -250,11 +327,18 @@ pub async fn run(url: &str, out: &Path, timeout: Duration) -> Result<usize> {
                     .collect()
             };
             checked = home.map(|h| (bare(h), Instant::now()));
-            let state = json!({
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let mut state = json!({
                 "cookies": last,
                 "origins": origins,
-                "wowsir": { "loginUrl": url, "savedAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+                "wowsir": { "loginUrl": url, "savedAt": now }
             });
+            if let Some(k) = keep {
+                state["wowsir"]["deleteAfter"] = json!(now + k);
+            }
             if checker.is_none() {
                 checker = Some(browser::start(false).await?);
             }
@@ -285,7 +369,7 @@ pub async fn run(url: &str, out: &Path, timeout: Duration) -> Result<usize> {
                         if closed { "" } else { ", so the window closed" },
                         shown.join(" → ")
                     );
-                    write_private(out, &serde_json::to_string_pretty(&state)?)?;
+                    write_login(out, &state)?;
                     drop(b); // closes the window
                     return Ok(last.len());
                 }
@@ -419,7 +503,7 @@ pub fn forget(what: &str) -> Result<(PathBuf, Vec<String>, Vec<String>)> {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p)?)?;
+        let v = read_state(&p)?;
         let domains: Vec<String> = v["cookies"]
             .as_array()
             .map(|a| {
@@ -490,10 +574,7 @@ pub fn saved_logins() -> Vec<(String, Option<f64>, Option<String>)> {
         if p.extension().is_none_or(|x| x != "json") {
             continue;
         }
-        let Ok(v) = std::fs::read_to_string(&p)
-            .map_err(anyhow::Error::from)
-            .and_then(|t| Ok(serde_json::from_str::<Value>(&t)?))
-        else {
+        let Ok(v) = read_state(&p) else {
             continue;
         };
         let exp = v["cookies"].as_array().and_then(|a| {
